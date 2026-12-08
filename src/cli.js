@@ -127,7 +127,11 @@ program
   )
   .option(
     "--texto-libre",
-    "Show free CV summary and leadership merits (rich text) from CVN",
+    "Show / update the free CV summary and leadership merits (rich text) from CVN",
+  )
+  .option(
+    "--texto-file <path>",
+    "JSON with the rich-text fields to write (use with --texto-libre --add --direct)",
   )
   .option(
     "--indice-h",
@@ -288,12 +292,19 @@ program
         indicadoresFile: options.indicadoresFile,
       });
     } else if (options.textoLibre) {
-      await runTextoLibre({
-        headless: options.headless,
-        json: options.json,
-        direct: options.direct,
-        raw: options.raw,
-      });
+      try {
+        await runTextoLibre({
+          headless: options.headless,
+          json: options.json,
+          direct: options.direct,
+          raw: options.raw,
+          add: options.add,
+          textoFile: options.textoFile,
+        });
+      } catch (err) {
+        console.error(`\n❌ ${err.message}`);
+        process.exit(1);
+      }
     } else if (options.indiceH) {
       await runIndiceH({
         headless: options.headless,

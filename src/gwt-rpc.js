@@ -1775,6 +1775,22 @@ export function htmlToText(html) {
     .trim();
 }
 
+/**
+ * Convert plain text to rich-text HTML (the inverse of htmlToText).
+ * Each line becomes a `<br/>`, and HTML-significant characters are escaped.
+ * @param {string} text
+ * @returns {string}
+ */
+export function textToHtml(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/\r\n?|\n/g, "<br/>");
+}
+
 // --- Otros méritos parser (free-text, single record) ---
 
 export function parseOtrosMeritosResponse(body) {

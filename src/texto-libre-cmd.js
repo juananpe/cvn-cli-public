@@ -1,7 +1,11 @@
 import { ENV } from "./config.js";
 import { launchCvnSession, closeSession } from "./scraper.js";
 import { extractTextoLibreData, formatTextoLibre } from "./texto-libre.js";
-import { getTextoLibre as getTextoLibreDirect } from "./rpc-client.js";
+import {
+  getTextoLibre as getTextoLibreDirect,
+  setTextoLibre as setTextoLibreDirect,
+} from "./rpc-client.js";
+import { loadTextoLibreFile } from "./texto-libre-file.js";
 import { loadCookieCache, requireExtensionAuth } from "./auth.js";
 
 function resolveCookies({ json = false } = {}) {
@@ -34,6 +38,17 @@ export async function runTextoLibre(opts = {}) {
   const { cvnNode, jsessionid } = resolveCookies({ json: opts.json });
   const useDirect = opts.direct ?? false;
   let data;
+
+  if (opts.add) {
+    if (!useDirect) {
+      throw new Error("Writing texto libre requires --direct.");
+    }
+    const values = loadTextoLibreFile(opts.textoFile);
+    const result = await setTextoLibreDirect({ cvnNode, jsessionid }, values);
+    if (opts.json) console.log(JSON.stringify(result, null, 2));
+    else console.log("✅ Texto libre guardado correctamente.");
+    return result;
+  }
 
   if (useDirect) {
     log("Fetching texto libre via direct RPC...");

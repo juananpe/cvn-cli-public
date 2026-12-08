@@ -93,6 +93,7 @@ publications.
 | `cvn-cli --texto-libre`                    | Free CV summary and leadership merits (rich text)                 |
 | `cvn-cli --texto-libre --raw`              | Output the raw rich-text HTML instead of plain text               |
 | `cvn-cli --texto-libre --json --direct`    | Output both rich-text fields as `{ texto, html }` via direct RPC  |
+| `cvn-cli --texto-libre --add --direct --texto-file <json>` | Write one or both rich-text fields                  |
 
 #### Known Sections
 
@@ -273,7 +274,7 @@ cvn-cli
 │   ├── periodos.js / periodos-cmd.js / periodos-add.js
 │   ├── otrosmeritos-cmd.js
 │   ├── indicadores-generales-cmd.js
-│   ├── texto-libre.js / texto-libre-cmd.js
+│   ├── texto-libre.js / texto-libre-cmd.js / texto-libre-file.js
 │   ├── indice-h-cmd.js
 │   ├── actividad-cientifica-cmd.js
 │   │
@@ -305,6 +306,21 @@ Alternatively use `{ "texto": "H-Index: 15\nOtros indicadores..." }`; literal
 HTML characters are escaped and line breaks become `<br/>`. Before writing, the
 command reads the current rich-text record identifiers from CVN, so identifiers
 are never hardcoded.
+
+The free-text CV summary (`--texto-libre`, sections `070.010.000.000` and
+`070.050.010.000`) works the same way. The file mirrors the keys returned by
+`--texto-libre --json`, and omitted fields are left untouched:
+
+```bash
+cvn-cli --texto-libre --add --direct --texto-file examples/texto-libre.json
+```
+
+```json
+{
+  "resumenLibreCurriculum": { "texto": "APORTACIONES CIENTÍFICAS\n..." },
+  "otrosMeritosLiderazgo": { "html": "<b>LIDERAZGO</b><br>..." }
+}
+```
 
 **Browser mode** (default) uses **Playwright** to launch a headless Chromium, inject session cookies, navigate to the CVN editor, and extract form data from the DOM. This is slower but more resilient to format changes and can decode UI-only data like formatted dates.
 

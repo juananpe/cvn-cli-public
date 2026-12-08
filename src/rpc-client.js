@@ -1143,6 +1143,33 @@ export async function getTextoLibre({ cvnNode, jsessionid }) {
   return { resumenLibreCurriculum, otrosMeritosLiderazgo };
 }
 
+const TEXTO_LIBRE_SECTIONS = {
+  resumenLibreCurriculum: "070.010.000.000",
+  otrosMeritosLiderazgo: "070.050.010.000",
+};
+
+/**
+ * Write one or both rich-text fields of the #TEXTO_LIBRE section.
+ * @param {{cvnNode:string, jsessionid:string}} session
+ * @param {Record<string, {html:string, texto:string}>} values - keyed by
+ *   `resumenLibreCurriculum` / `otrosMeritosLiderazgo`; omitted fields are left
+ *   untouched.
+ * @returns {Promise<{ok:boolean, saved:string[]}>}
+ */
+export async function setTextoLibre(session, values) {
+  const saved = [];
+  for (const [key, section] of Object.entries(TEXTO_LIBRE_SECTIONS)) {
+    const value = values?.[key];
+    if (!value) continue;
+    await setRichTextControl(session, section, value);
+    saved.push(key);
+  }
+  if (saved.length === 0) {
+    throw new Error("No texto libre fields to save.");
+  }
+  return { ok: true, saved };
+}
+
 // --- Situación profesional ---
 // Captured live from #SITUACION_PROFESIONAL on 2026-07-20:
 //   010.040.000.000 — Resumen de la actividad profesional (rich text)
