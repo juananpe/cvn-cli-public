@@ -58,13 +58,8 @@ async function findPublicationByTitle(cookies, crTitle) {
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/[^a-z0-9]+/g, " ")
       .trim();
-  const want = norm(crTitle).slice(0, 45);
-  let best = rows.find((r) => norm(r.titulo).includes(want));
-  if (!best) {
-    const head = want.split(" ").slice(0, 4).join(" ");
-    best = rows.find((r) => norm(r.titulo).includes(head));
-  }
-  return best?.itemId ? best : null;
+  const matches = rows.filter((row) => norm(row.titulo) === norm(crTitle));
+  return matches.length === 1 && matches[0].itemId ? matches[0] : null;
 }
 
 /**
@@ -80,70 +75,45 @@ export async function runAddCitas(opts = {}) {
     process.exit(1);
   }
 
-  console.log(`\n╔══════════════════════════════════════════════════╗`);
-  console.log(`║   CVN - Añadir Citas (Google Scholar) vía DOI    ║`);
-  console.log(`╚══════════════════════════════════════════════════╝\n`);
+  console.error(`\n╔══════════════════════════════════════════════════╗`);
+  console.error(`║   CVN - Añadir Citas (Google Scholar) vía DOI    ║`);
+  console.error(`╚══════════════════════════════════════════════════╝\n`);
 
   // 1. Resolve the title via CrossRef.
-  console.log(`🔎 Consultando CrossRef para: ${opts.doi}`);
+  console.error(`🔎 Consultando CrossRef para: ${opts.doi}`);
   const crMeta = await fetchDoiMetadata(opts.doi);
   if (!crMeta?.titulo) {
     console.error("❌ No se pudo obtener el título del DOI (CrossRef).");
     process.exit(1);
   }
-  console.log(`   → "${crMeta.titulo.slice(0, 70)}"`);
+  console.error(`   → "${crMeta.titulo.slice(0, 70)}"`);
 
   // 2. Scrape Google Scholar profile + match the paper.
-  const scholarUrl = process.env.GOOGLE_SCHOLAR_URL;
-  if (!scholarUrl) {
-    console.error(
-      "❌ GOOGLE_SCHOLAR_URL no está configurada. Añádela a tu .env.",
-    );
-    process.exit(1);
-  }
-  console.log(`\n🔎 Scrapeando Google Scholar...`);
-  console.log(`   ${scholarUrl}`);
-  let count = 0;
-  let paperTitle = null;
-  try {
-    const headless = opts.headless ?? process.env[ENV.HEADLESS] !== "false";
-    const profile = await fetchGoogleScholarProfile({
-      url: scholarUrl,
-      headless,
-    });
-    console.log(
-      `   → ${profile.papers.length} papers cargados (h-index: ${profile.hIndex})`,
-    );
-    const paper = findPaperCitations(profile, crMeta.titulo);
-    if (paper) {
+  let count = Number(opts.citationCount);
+  let paperTitle = crMeta.titulo;
+  if (opts.citationCount === undefined) {
+    try {
+      const profile = await fetchGoogleScholarProfile({
+        url: process.env.GOOGLE_SCHOLAR_URL,
+        headless: opts.headless ?? process.env[ENV.HEADLESS] !== "false",
+      });
+      const paper = findPaperCitations(profile, crMeta.titulo);
+      if (!paper) throw new Error("No se encontró el artículo en Google Scholar.");
       count = paper.citations;
       paperTitle = paper.title;
-      console.log(
-        `   → Coincidencia: "${paper.title.slice(0, 60)}" → ${count} citas`,
-      );
-      if (count === 0) {
-        console.warn(
-          `   ⚠️  Scholar no registra citas todavía (celda vacía, sin enlace "citado por").\n` +
-            `      CVN no persiste una fila de Citas con 0: el persistirBeans devuelve\n` +
-            `      //OK pero la fila vacía se descarta (verificado en el detalle).`,
-        );
-      }
-    } else {
-      console.log(
-        `   ⚠️  Paper no encontrado en el perfil de Scholar (¿todavía no indexado?).\n` +
-          `      Se usará 0 citas.`,
-      );
+    } catch (err) {
+      console.error(`❌ ${err.message} Puedes indicar la cifra verificada con --citation-count.`);
+      process.exit(1);
     }
-  } catch (err) {
-    console.error(`❌ Error scrapeando Google Scholar: ${err.message}`);
-    console.error(
-      "   Si es un CAPTCHA, espera unos minutos e inténtalo de nuevo.",
-    );
-    process.exit(1);
+  }
+  if (count === 0) {
+    console.error("Google Scholar registra 0 citas. No se modificó el CV.");
+    if (opts.json) console.log(JSON.stringify({ success: true, skipped: true, count, paperTitle }));
+    return;
   }
 
   // 3. Find the publication in CVN by title.
-  console.log(`\n🔎 Buscando la publicación en CVN...`);
+  console.error(`\n🔎 Buscando la publicación en CVN...`);
   const found = await findPublicationByTitle(cookies, crMeta.titulo);
   if (!found) {
     console.error(
@@ -153,13 +123,13 @@ export async function runAddCitas(opts = {}) {
     );
     process.exit(1);
   }
-  console.log(
+  console.error(
     `   → Encontrada (itemId ${found.itemId}): "${(found.titulo || "").slice(0, 60)}"\n`,
   );
 
   // 4. Add the Citas row.
   if (opts.direct) {
-    console.log("  Añadiendo vía direct RPC (merge)...");
+    console.error("  Añadiendo vía direct RPC (merge)...");
     const result = await addCitasDirect(cookies, {
       itemId: found.itemId,
       count,
@@ -181,17 +151,7 @@ export async function runAddCitas(opts = {}) {
     }
   }
 
-  if (count === 0) {
-    console.log(
-      `\nℹ️  0 citas (Google Scholar): no hay ninguna fila que guardar en CVN.` +
-        (paperTitle ? `\n    ← "${paperTitle.slice(0, 50)}"` : ""),
-    );
-  } else {
-    console.log(
-      `\n✅ Citas (Google Scholar) set: ${count}` +
-        (paperTitle ? `  ← "${paperTitle.slice(0, 50)}"` : ""),
-    );
-  }
+  console.error(`✅ Citas (Google Scholar): ${count} — ${paperTitle}`);
   if (opts.json) {
     console.log(
       JSON.stringify({ success: true, count, paperTitle, doi: opts.doi }, null, 2),

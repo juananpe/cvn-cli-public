@@ -318,144 +318,15 @@ const ROW_OBJECTS_AFTER_ENTRIES = 2;
  * object table. Rows after the first reference the first row's key strings by
  * back-reference, so the first negative key token is that index.
  */
-function findRowObjectBase(hmPositions, toks, stringType) {
-  for (const pos of hmPositions) {
-    if (toks[pos + 1] !== 5) continue;
-    let p = pos + 2;
-    for (let e = 0; e < 5; e++) {
-      if (toks[p] === stringType) p++;
-      const keyToken = toks[p++];
-      if (typeof keyToken === "number" && keyToken < 0) return -keyToken;
-      if (toks[p] === stringType) p++;
-      p++; // value token
-    }
-  }
-  return null;
+function findRowObjectBase(positions, tokens) {
+  // The second row references the first key of the first row.
+  if (positions.length < 2) return null;
+  const key = tokens[positions[1] + 2];
+  return key < 0 ? -key : null;
 }
 
-/**
- * Parse a DataGridControlService.beansPorPagina response to extract
- * publication records from the GWT-RPC serialized data.
- *
- * The GWT-RPC response format is: //OK[serializedData, [stringTable], version, flags]
- *
- * KEY INSIGHT: The serialized token stream must be read in REVERSE order.
- * Each publication is a HashMap whose entries map a CVN field code to its value.
- *
- * Values can be:
- * - Direct string table references (positive integers)
- * - Backrefs to previously seen objects (negative integers)
- * - Empty strings (0)
- *
- * Backrefs are resolved by rebuilding the object table in serialization order;
- * only the very first row writes its strings explicitly, so without this every
- * repeated journal/type would come out empty.
- *
- * @param {string} body - Raw RPC response body
- * @returns {object[]} Array of { titulo, nombrePublicacion, tipo, fecha, fuente }
- */
 export function parsePublicacionesResponse(body) {
-  const { ok, data } = parseRpcResponse(body);
-  if (!ok || !data) return [];
-
-  // Parse the response as a JSON array
-  // Format: //OK[...tokens..., [stringTable], version, flags]
-  // Remove "//OK" prefix (4 chars), keep the opening "["
-  const arr = JSON.parse(data.slice(4));
-  const stringTable = arr.at(-3);
-  const payload = arr.slice(0, -3);
-
-  // CRITICAL: Read the token stream in REVERSE order
-  const toks = [...payload].reverse();
-
-  const typeToken = (prefix) =>
-    stringTable.findIndex(
-      (s) => typeof s === "string" && s.startsWith(prefix),
-    ) + 1;
-  const HASHMAP = typeToken("java.util.HashMap/");
-  const STRING_TYPE = typeToken("java.lang.String/");
-
-  // Find all HashMap markers
-  const hmPositions = [];
-  toks.forEach((t, i) => {
-    if (t === HASHMAP) hmPositions.push(i);
-  });
-
-  // Rebuilt object table: object index → string value.
-  const objects = new Map();
-  const base = findRowObjectBase(hmPositions, toks, STRING_TYPE);
-  let objectIndex = base === null ? null : base - 2; // first row's HashMap
-  // Keys are serialized once, in the first row: remember their slot order so
-  // later rows (whose keys are backrefs) can still be mapped to field names.
-  const slotFieldNames = [];
-
-  const publications = [];
-
-  for (const pos of hmPositions) {
-    const size = toks[pos + 1];
-    if (size !== 5) continue; // Each publication has exactly 5 fields
-
-    const pub = {};
-    let p = pos + 2;
-    if (objectIndex !== null) objectIndex += 1; // the HashMap itself
-
-    for (let e = 0; e < 5; e++) {
-      if (toks[p] === STRING_TYPE) p++;
-      const keyToken = toks[p++];
-      if (keyToken > 0) {
-        const code = stringTable[keyToken - 1];
-        if (PUBLICACION_LIST_FIELD_CODES[code]) slotFieldNames[e] = code;
-        if (objectIndex !== null) {
-          objectIndex += 1;
-          objects.set(objectIndex, code);
-        }
-      }
-      const fieldName =
-        PUBLICACION_LIST_FIELD_CODES[
-          keyToken > 0 ? stringTable[keyToken - 1] : slotFieldNames[e]
-        ];
-
-      if (toks[p] === STRING_TYPE) {
-        p++;
-        const valRef = toks[p++];
-        if (valRef > 0) {
-          if (objectIndex !== null) {
-            objectIndex += 1;
-            objects.set(objectIndex, stringTable[valRef - 1]);
-          }
-          pub[fieldName] = stringTable[valRef - 1];
-        } else {
-          pub[fieldName] = "";
-        }
-      } else {
-        const valToken = toks[p++];
-        if (valToken < 0 && objectIndex !== null) {
-          pub[fieldName] = objects.get(-valToken) ?? "";
-        } else {
-          pub[fieldName] = "";
-        }
-      }
-    }
-
-    if (objectIndex !== null) objectIndex += ROW_OBJECTS_AFTER_ENTRIES;
-
-    // Extract the per-record item ID. In the reverse token stream, the item ID
-    // is the integer token immediately BEFORE the HashMap marker (toks[pos-1]),
-    // preceded by the Integer type marker (toks[pos-2]). This ID is needed to
-    // fetch the full record via getResultadosForEditControl.
-    const maybeId = toks[pos - 1];
-    if (
-      typeof maybeId === "number" &&
-      Number.isInteger(maybeId) &&
-      maybeId > 1000
-    ) {
-      pub.itemId = maybeId;
-    }
-
-    publications.push(pub);
-  }
-
-  return publications;
+  return parseSchemaDataGridResponse(body, { fields: PUBLICACION_LIST_FIELD_CODES });
 }
 
 // --- Publicacion detail parser (getResultadosForEditControl) ---
@@ -941,9 +812,7 @@ export function parsePublicacionDetailForMerge(body) {
  * Returns null if the publication has no impacto data.
  *
  * Extracts an ordered bean list in the server's data-section order, each with
- * its field code, bean type, value, and cvnId. The builder
- * (buildPersistirCitasPayload) re-serializes these as the 3-copy persisted
- * impacto block. Also extracts the containerCvnId (the sub-collection's id).
+ * its field code, bean type, value, and cvnId, plus the containerCvnId.
  *
  * Read-side pattern (detail response): each bean appears twice — a null copy
  * (separator -2) and a value copy (separator -45). We pick the value copy and
@@ -1074,284 +943,38 @@ function extractImpactoData(payload, idx1, SEP, DOUBLE, resolve) {
   return { containerCvnId, beans };
 }
 
-// --- Congresos parser ---
-
-/**
- * Parse a DataGridControlService.beansPorPagina response for congresos.
- *
- * Section code: 060.010.020.000 ("Trabajos presentados en congresos...")
- *
- * Unlike publicaciones, the HashMap and String type tokens are at different
- * string table positions, so we find them dynamically. Each HashMap has 4 entries
- * (not 5) in this order (reverse token stream):
- *   1. nombreCongreso
- *   2. entidadOrganizadora
- *   3. titulo
- *   4. fecha
- *
- * @param {string} body - Raw RPC response body
- * @returns {object[]} Array of { titulo, nombreCongreso, entidadOrganizadora, fecha }
- */
 export function parseCongresosResponse(body) {
-  const { ok, data } = parseRpcResponse(body);
-  if (!ok || !data) return [];
-
-  const arr = JSON.parse(data.slice(4));
-  const stringTable = arr.at(-3);
-  const payload = arr.slice(0, -3);
-  const toks = [...payload].reverse();
-
-  // Find type tokens DYNAMICALLY (different from publicaciones!)
-  const hashMapIdx = stringTable.findIndex(
-    (s) => typeof s === "string" && s.startsWith("java.util.HashMap/"),
-  );
-  const HASHMAP = hashMapIdx + 1;
-  const stringIdx = stringTable.findIndex(
-    (s) => typeof s === "string" && s.startsWith("java.lang.String/"),
-  );
-  const STRING_TYPE = stringIdx + 1;
-
-  // Field order (reverse token stream, from first HashMap analysis)
-  const FIELD_ORDER = [
-    "nombreCongreso",
-    "entidadOrganizadora",
-    "titulo",
-    "fecha",
-  ];
-
-  const hmPositions = [];
-  toks.forEach((t, i) => {
-    if (t === HASHMAP) hmPositions.push(i);
+  return parseSchemaDataGridResponse(body, {
+    fields: {
+      "060.010.020.030": "titulo",
+      "060.010.020.100": "nombreCongreso",
+      "060.010.020.110": "entidadOrganizadora",
+      "060.010.020.190": "fecha",
+    },
   });
-
-  const congresos = [];
-
-  for (const pos of hmPositions) {
-    const size = toks[pos + 1];
-    if (size !== 4) continue; // Each congreso has exactly 4 fields
-
-    const cong = {};
-    let p = pos + 2;
-
-    for (let e = 0; e < 4; e++) {
-      const fieldName = FIELD_ORDER[e];
-
-      // Skip key (backref or direct ref)
-      const keyToken = toks[p++];
-      if (keyToken === STRING_TYPE) p++;
-
-      // Read value
-      const valToken = toks[p++];
-      let val;
-      if (valToken === STRING_TYPE) {
-        const valRef = toks[p++];
-        val = valRef > 0 ? stringTable[valRef - 1] : valRef === 0 ? "" : "";
-      } else if (valToken < 0) {
-        val = ""; // unresolved backref
-      } else if (valToken === 0) {
-        val = "";
-      }
-
-      cong[fieldName] = val;
-    }
-
-    congresos.push(cong);
-  }
-
-  return congresos;
 }
 
-// --- Divulgación parser ---
-
-/**
- * Parse a DataGridControlService.beansPorPagina response for divulgacion.
- *
- * Section code: 060.010.040.000 ("Actividades de divulgación")
- *
- * Like congresos, we find HashMap and String type tokens dynamically.
- * Each HashMap has 4 entries in this order (reverse token stream):
- *   1. fecha
- *   2. nombreEvento
- *   3. entidadOrganizadora
- *   4. titulo
- *
- * @param {string} body - Raw RPC response body
- * @returns {object[]} Array of { titulo, nombreEvento, entidadOrganizadora, fecha }
- */
 export function parseDivulgacionResponse(body) {
-  const { ok, data } = parseRpcResponse(body);
-  if (!ok || !data) return [];
-
-  const arr = JSON.parse(data.slice(4));
-  const stringTable = arr.at(-3);
-  const payload = arr.slice(0, -3);
-  const toks = [...payload].reverse();
-
-  // Find type tokens dynamically
-  const hashMapIdx = stringTable.findIndex(
-    (s) => typeof s === "string" && s.startsWith("java.util.HashMap/"),
-  );
-  const HASHMAP = hashMapIdx + 1;
-  const stringIdx = stringTable.findIndex(
-    (s) => typeof s === "string" && s.startsWith("java.lang.String/"),
-  );
-  const STRING_TYPE = stringIdx + 1;
-
-  // Field order (reverse token stream, from first HashMap analysis)
-  // Entry order (closest to HashMap marker first):
-  //   1. 060.010.040.010 → titulo
-  //   2. 060.010.040.090 → entidadOrganizadora
-  //   3. 060.010.040.080 → nombreEvento
-  //   4. 060.010.040.170 → fecha
-  const FIELD_ORDER = [
-    "titulo",
-    "entidadOrganizadora",
-    "nombreEvento",
-    "fecha",
-  ];
-
-  const hmPositions = [];
-  toks.forEach((t, i) => {
-    if (t === HASHMAP) hmPositions.push(i);
+  return parseSchemaDataGridResponse(body, {
+    fields: {
+      "060.010.040.010": "titulo",
+      "060.010.040.080": "nombreEvento",
+      "060.010.040.090": "entidadOrganizadora",
+      "060.010.040.170": "fecha",
+    },
   });
-
-  const divulgaciones = [];
-
-  for (const pos of hmPositions) {
-    const size = toks[pos + 1];
-    if (size !== 4) continue;
-
-    const div = {};
-    let p = pos + 2;
-
-    for (let e = 0; e < 4; e++) {
-      const fieldName = FIELD_ORDER[e];
-
-      // Skip key (backref or direct ref)
-      const keyToken = toks[p++];
-      if (keyToken === STRING_TYPE) p++;
-
-      // Read value
-      const valToken = toks[p++];
-      let val;
-      if (valToken === STRING_TYPE) {
-        const valRef = toks[p++];
-        val = valRef > 0 ? stringTable[valRef - 1] : valRef === 0 ? "" : "";
-      } else if (valToken < 0) {
-        val = "";
-      } else if (valToken === 0) {
-        val = "";
-      }
-
-      div[fieldName] = val;
-    }
-
-    divulgaciones.push(div);
-  }
-
-  return divulgaciones;
 }
 
-// --- Situación profesional parser ---
-
-/**
- * Parse either professional-situation DataGrid response:
- *   010.010.000.000 — current professional situation
- *   010.020.000.000 — previous positions and activities
- *
- * Both grids expose the same three summary fields: employer, professional
- * category, and start date. Their serialization order differs, so field codes
- * are decoded instead of relying on column position.
- *
- * @param {string} body - Raw RPC response body
- * @returns {object[]} Array of structured professional-situation rows
- */
 export function parseSituacionProfesionalResponse(body) {
-  const { ok, data } = parseRpcResponse(body);
-  if (!ok || !data) return [];
-
-  let arr;
-  try {
-    arr = JSON.parse(data.slice(4));
-  } catch {
-    return [];
-  }
-
-  const stringTable = arr.at(-3);
-  const payload = arr.slice(0, -3);
-  if (!Array.isArray(stringTable)) return [];
-
-  const toks = [...payload].reverse();
-  const hashMapIdx = stringTable.findIndex(
-    (s) => typeof s === "string" && s.startsWith("java.util.HashMap/"),
+  return ["010.010.000", "010.020.000"].flatMap((prefix) =>
+    parseSchemaDataGridResponse(body, {
+      fields: {
+        [prefix + ".020"]: "entidadEmpleadora",
+        [prefix + ".170"]: "categoriaProfesional",
+        [prefix + ".180"]: "fechaInicio",
+      },
+    }),
   );
-  const stringIdx = stringTable.findIndex(
-    (s) => typeof s === "string" && s.startsWith("java.lang.String/"),
-  );
-  if (hashMapIdx < 0 || stringIdx < 0) return [];
-
-  const HASHMAP = hashMapIdx + 1;
-  const STRING_TYPE = stringIdx + 1;
-  const FIELD_COUNT = 3;
-  const fieldFromCode = (code) => {
-    if (/^010\.0[12]0\.000\.020$/.test(code)) return "entidadEmpleadora";
-    if (/^010\.0[12]0\.000\.170$/.test(code)) return "categoriaProfesional";
-    if (/^010\.0[12]0\.000\.180$/.test(code)) return "fechaInicio";
-    return null;
-  };
-  const rows = [];
-  const fieldNamesByEntry = [];
-
-  for (let pos = 0; pos < toks.length; pos++) {
-    if (toks[pos] !== HASHMAP || toks[pos + 1] !== FIELD_COUNT) continue;
-
-    const row = {};
-    let p = pos + 2;
-    let valid = true;
-
-    for (let entry = 0; entry < FIELD_COUNT; entry++) {
-      if (p >= toks.length) {
-        valid = false;
-        break;
-      }
-
-      const keyToken = toks[p++];
-      let keyCode = null;
-      if (keyToken === STRING_TYPE) {
-        const keyRef = toks[p++];
-        keyCode = keyRef > 0 ? stringTable[keyRef - 1] : null;
-      } else if (keyToken > 0) {
-        keyCode = stringTable[keyToken - 1];
-      }
-      const fieldName = fieldFromCode(keyCode) || fieldNamesByEntry[entry];
-      if (!fieldName) {
-        valid = false;
-        break;
-      }
-      fieldNamesByEntry[entry] = fieldName;
-
-      const valueToken = toks[p++];
-      let value = "";
-      if (valueToken === STRING_TYPE) {
-        const valueRef = toks[p++];
-        if (valueRef > 0 && typeof stringTable[valueRef - 1] === "string") {
-          value = stringTable[valueRef - 1];
-        }
-      }
-      // Zero and negative tokens are null/shared-object backrefs. Current CVN
-      // responses use them for repeated keys, while populated values are sent
-      // as direct String references.
-      row[fieldName] = value;
-    }
-
-    if (!valid) continue;
-
-    const maybeId = toks[pos - 1];
-    if (Number.isInteger(maybeId) && maybeId > 1000) row.itemId = maybeId;
-    rows.push(row);
-  }
-
-  return rows;
 }
 
 // --- Formación parser ---
@@ -1437,9 +1060,13 @@ function parseSchemaDataGridResponse(body, schema) {
   const lastValueByField = new Map();
   const rows = [];
 
-  for (let pos = 0; pos < toks.length; pos++) {
-    if (toks[pos] !== HASHMAP || toks[pos + 1] !== fieldCount) continue;
-
+  const positions = [];
+  for (let i = 0; i < toks.length; i++) {
+    if (toks[i] === HASHMAP && toks[i + 1] === fieldCount) positions.push(i);
+  }
+  const base = findRowObjectBase(positions, toks);
+  let objectIndex = base;
+  for (const pos of positions) {
     const row = Object.fromEntries(
       Object.values(schema.fields).map((field) => [field, ""]),
     );
@@ -1457,6 +1084,7 @@ function parseSchemaDataGridResponse(body, schema) {
       let keyCode = null;
       if (keyToken === STRING_TYPE) {
         const keyRef = toks[p++];
+        if (base !== null) objectIndex++;
         keyCode = keyRef > 0 ? stringTable[keyRef - 1] : null;
       } else if (keyToken > 0) {
         keyCode = stringTable[keyToken - 1];
@@ -1474,6 +1102,7 @@ function parseSchemaDataGridResponse(body, schema) {
         const valueRef = toks[p++];
         if (valueRef > 0 && typeof stringTable[valueRef - 1] === "string") {
           value = stringTable[valueRef - 1];
+          if (base !== null) valueBackrefs.set(-objectIndex++, value);
           lastDirectValue = value;
           lastValueByField.set(fieldName, value);
         }
@@ -1498,6 +1127,8 @@ function parseSchemaDataGridResponse(body, schema) {
       row[fieldName] = value;
     }
 
+    // The following record adds a wrapper, an Integer and a HashMap.
+    if (base !== null) objectIndex += ROW_OBJECTS_AFTER_ENTRIES + 1;
     if (!valid) continue;
     const maybeId = toks[pos - 1];
     if (Number.isInteger(maybeId) && maybeId > 1000) row.itemId = maybeId;

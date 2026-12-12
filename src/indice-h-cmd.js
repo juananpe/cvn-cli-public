@@ -15,18 +15,18 @@ import { loadCookieCache, requireExtensionAuth } from "./auth.js";
 function resolveCookies() {
   const cache = loadCookieCache();
   if (cache?.cvnNode) {
-    console.log("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
+    console.error("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
     return { cvnNode: cache.cvnNode, jsessionid: cache.jsessionid };
   }
   const envCvnNode = process.env.CVN_NODE;
   if (envCvnNode) {
-    console.log("📁 Using cookies from environment variables");
+    console.error("📁 Using cookies from environment variables");
     return {
       cvnNode: envCvnNode,
       jsessionid: process.env.CVN_JSESSIONID || null,
     };
   }
-  console.log("🔐 No cookies found. Use the CVN CLI Authentication extension.");
+  console.error("🔐 No cookies found. Use the CVN CLI Authentication extension.");
   try {
     const e = requireExtensionAuth({ quiet: true });
     return { cvnNode: e.cvnNode, jsessionid: e.jsessionid };
@@ -60,12 +60,12 @@ export async function runIndiceH(opts = {}) {
         );
         process.exit(1);
       }
-      console.log(`🔎 Scraping H-Index from Google Scholar...\n   ${url}`);
+      console.error(`🔎 Scraping H-Index from Google Scholar...\n   ${url}`);
       const headless = opts.headless ?? true;
       try {
         const profile = await fetchGoogleScholarProfile({ url, headless });
         hIndex = profile.hIndex;
-        console.log(
+        console.error(
           `   ${profile.name || "(profile)"} → h-index: ${profile.hIndex}` +
             (profile.hIndex5y ? ` (since 2021: ${profile.hIndex5y})` : ""),
         );
@@ -84,16 +84,16 @@ export async function runIndiceH(opts = {}) {
       year: now.getFullYear(),
     };
 
-    console.log(
+    console.error(
       `\n╔══════════════════════════════════════════════════════╗`,
     );
-    console.log(
+    console.error(
       `║  CVN - Añadir Índice H (Producción científica)       ║`,
     );
-    console.log(
+    console.error(
       `╚══════════════════════════════════════════════════════╝\n`,
     );
-    console.log(
+    console.error(
       `  → valor: ${hIndex}  fuente: ${fuente}  fecha: ${String(fecha.month).padStart(2, "0")}/${fecha.year}`,
     );
 
@@ -111,7 +111,7 @@ export async function runIndiceH(opts = {}) {
       }
     }
 
-    console.log("  Adding Índice H via direct RPC...");
+    console.error("  Adding Índice H via direct RPC...");
     const res = await addIndiceHDirect({ cvnNode, jsessionid }, { hIndex, fuente, fecha });
     if (!res.ok) {
       console.error("\n❌ Failed to add Índice H.");
@@ -133,7 +133,7 @@ export async function runIndiceH(opts = {}) {
   }
 
   // --- List flow (default): show existing rows ---
-  console.log("Fetching Índice H rows via direct RPC...");
+  console.error("Fetching Índice H rows via direct RPC...");
   const rows = await getIndiceHList({ cvnNode, jsessionid });
   if (!rows) {
     console.error("Direct RPC failed.");

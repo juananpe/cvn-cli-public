@@ -53,18 +53,18 @@ function formatCitationSource(code, other) {
 function resolveCookies() {
   const cache = loadCookieCache();
   if (cache && cache.cvnNode) {
-    console.log("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
+    console.error("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
     return { cvnNode: cache.cvnNode, jsessionid: cache.jsessionid };
   }
 
   const envCvnNode = process.env[ENV.COOKIE];
   const envJsessionid = process.env[ENV.JSESSION_COOKIE];
   if (envCvnNode) {
-    console.log("📁 Using cookies from environment variables");
+    console.error("📁 Using cookies from environment variables");
     return { cvnNode: envCvnNode, jsessionid: envJsessionid || null };
   }
 
-  console.log("🔐 No cookies found. Use the CVN CLI Authentication extension.");
+  console.error("🔐 No cookies found. Use the CVN CLI Authentication extension.");
   try {
     const extracted = requireExtensionAuth({ quiet: true });
     return { cvnNode: extracted.cvnNode, jsessionid: extracted.jsessionid };
@@ -97,13 +97,13 @@ export async function runPublicaciones(opts = {}) {
       process.exit(1);
     }
 
-    console.log(`\n╔══════════════════════════════════════════════════╗`);
-    console.log(
+    console.error(`\n╔══════════════════════════════════════════════════╗`);
+    console.error(
       opts.publicationFile
         ? `║   CVN - Añadir publicación desde JSON             ║`
         : `║   CVN - Añadir publicación vía DOI               ║`,
     );
-    console.log(`╚══════════════════════════════════════════════════╝\n`);
+    console.error(`╚══════════════════════════════════════════════════╝\n`);
 
     let meta;
     if (opts.publicationFile) {
@@ -122,16 +122,22 @@ export async function runPublicaciones(opts = {}) {
     }
 
     // Step 2: Show metadata for confirmation
-    console.log(`\n${formatDoiMetadata(meta)}\n`);
+    console.error(`\n${formatDoiMetadata(meta)}\n`);
 
     if (!opts.json) {
       if (useDirect) {
-        console.log("  Adding publication via direct RPC...");
+        console.error("  Adding publication via direct RPC...");
       } else {
-        console.log("  Adding publication via browser...");
+        console.error("  Adding publication via browser...");
       }
     }
 
+    let previousIds;
+    if (useDirect && meta.jcr) {
+      const rows = await getPublicacionesDirect({ cvnNode, jsessionid });
+      if (!rows) throw new Error("Could not check existing publications before adding JCR.");
+      previousIds = new Set(rows.map((row) => row.itemId));
+    }
     let ok;
     if (useDirect) {
       // Direct RPC mode — no browser needed (~0.5s)
@@ -154,12 +160,11 @@ export async function runPublicaciones(opts = {}) {
     }
 
     if (useDirect && meta.jcr) {
-      console.log("  Adding JCR data via direct RPC...");
+      console.error("  Adding JCR data via direct RPC...");
       const rows = await getPublicacionesDirect({ cvnNode, jsessionid });
       const candidates = (rows || [])
-        .filter((row) => row.titulo === meta.titulo && row.itemId)
-        .sort((a, b) => b.itemId - a.itemId);
-      if (!candidates.length) {
+        .filter((row) => row.titulo === meta.titulo && row.itemId && !previousIds.has(row.itemId));
+      if (candidates.length !== 1) {
         console.error("\n❌ Publication was saved, but could not be found for the JCR update.");
         process.exit(1);
       }
@@ -192,7 +197,7 @@ export async function runPublicaciones(opts = {}) {
 
   if (useDirect) {
     // --- Direct GWT-RPC mode ---
-    console.log("Fetching publications via direct RPC...");
+    console.error("Fetching publications via direct RPC...");
     data = await getPublicacionesDirect({ cvnNode, jsessionid });
 
     if (!data) {
@@ -204,15 +209,15 @@ export async function runPublicaciones(opts = {}) {
 
     if (fetchDetail) {
       const withId = data.filter((p) => p.itemId).length;
-      console.log(
+      console.error(
         `Fetching full details for ${withId} publications (one RPC each)...`,
       );
       await enrichPublicacionesWithDetail({ cvnNode, jsessionid }, data, {
         concurrency: 4,
         onProgress: (done, total) =>
-          process.stdout.write(`\r   ${done}/${total} done`),
+          process.stderr.write(`\r   ${done}/${total} done`),
       });
-      process.stdout.write("\n");
+      process.stderr.write("\n");
     }
   } else {
     // --- Playwright browser mode ---

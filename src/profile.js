@@ -31,7 +31,7 @@ function resolveCookies() {
   // 1. Try cookies last sent by the extension.
   const cache = loadCookieCache();
   if (cache && cache.cvnNode) {
-    console.log("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
+    console.error("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
     return { cvnNode: cache.cvnNode, jsessionid: cache.jsessionid };
   }
 
@@ -40,12 +40,12 @@ function resolveCookies() {
   const envJsessionid = process.env[ENV.JSESSION_COOKIE];
 
   if (envCvnNode) {
-    console.log("📁 Using cookies from environment variables");
+    console.error("📁 Using cookies from environment variables");
     return { cvnNode: envCvnNode, jsessionid: envJsessionid || null };
   }
 
   // 3. Explain how to refresh the extension-managed cache.
-  console.log("🔐 No cookies found in cache or environment.");
+  console.error("🔐 No cookies found in cache or environment.");
   try {
     const extracted = requireExtensionAuth({ quiet: true });
     return { cvnNode: extracted.cvnNode, jsessionid: extracted.jsessionid };
@@ -92,7 +92,7 @@ export async function runProfile(opts = {}) {
 
   if (useDirect) {
     // --- Direct GWT-RPC mode (fast, no browser) ---
-    console.log("Fetching profile via direct RPC...");
+    console.error("Fetching profile via direct RPC...");
     data = await getProfileDirect({ cvnNode, jsessionid });
 
     if (!data) {

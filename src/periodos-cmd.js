@@ -15,18 +15,18 @@ import {
 function resolveCookies() {
   const cache = loadCookieCache();
   if (cache?.cvnNode) {
-    console.log("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
+    console.error("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
     return { cvnNode: cache.cvnNode, jsessionid: cache.jsessionid };
   }
   const envCvnNode = process.env[ENV.COOKIE];
   if (envCvnNode) {
-    console.log("📁 Using cookies from environment variables");
+    console.error("📁 Using cookies from environment variables");
     return {
       cvnNode: envCvnNode,
       jsessionid: process.env[ENV.JSESSION_COOKIE] || null,
     };
   }
-  console.log("🔐 No cookies found. Use the CVN CLI Authentication extension.");
+  console.error("🔐 No cookies found. Use the CVN CLI Authentication extension.");
   try {
     const e = requireExtensionAuth({ quiet: true });
     return { cvnNode: e.cvnNode, jsessionid: e.jsessionid };
@@ -48,14 +48,14 @@ export async function runPeriodos(opts = {}) {
 
     const { cvnNode, jsessionid } = resolveCookies();
 
-    console.log(
+    console.error(
       `\n╔══════════════════════════════════════════════════════╗`,
     );
-    console.log(
+    console.error(
       `║   CVN - Añadir Quinquenios y Sexenio                 ║`,
     );
-    console.log(`  Source: ${opts.periodosFile}\n`);
-    console.log(
+    console.error(`  Source: ${opts.periodosFile}\n`);
+    console.error(
       `╚══════════════════════════════════════════════════════╝\n`,
     );
 
@@ -67,7 +67,7 @@ export async function runPeriodos(opts = {}) {
       pending = filterExistingPeriodos(all, existing);
       const skipped = all.length - pending.length;
       if (skipped) {
-        console.log(`  Skipping ${skipped} already-present periodo(s).`);
+        console.error(`  Skipping ${skipped} already-present periodo(s).`);
       }
     } else {
       console.warn(
@@ -83,7 +83,7 @@ export async function runPeriodos(opts = {}) {
     }
 
     if (opts.direct) {
-      console.log("  Adding periodos via direct RPC...");
+      console.error("  Adding periodos via direct RPC...");
       const directResult = await addPeriodosDirect(
         { cvnNode, jsessionid },
         pending,
@@ -137,7 +137,7 @@ export async function runPeriodos(opts = {}) {
   const { cvnNode, jsessionid } = resolveCookies();
   let data;
   if (opts.direct) {
-    console.log("Fetching períodos via direct RPC...");
+    console.error("Fetching períodos via direct RPC...");
     data = await getPeriodosDirect({ cvnNode, jsessionid });
     if (!data) {
       console.error("Direct RPC failed.");

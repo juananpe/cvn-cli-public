@@ -4,18 +4,18 @@ import { loadCookieCache, requireExtensionAuth } from "./auth.js";
 function resolveCookies() {
   const cache = loadCookieCache();
   if (cache?.cvnNode) {
-    console.log("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
+    console.error("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
     return { cvnNode: cache.cvnNode, jsessionid: cache.jsessionid };
   }
   const envCvnNode = process.env.CVN_NODE;
   if (envCvnNode) {
-    console.log("📁 Using cookies from environment variables");
+    console.error("📁 Using cookies from environment variables");
     return {
       cvnNode: envCvnNode,
       jsessionid: process.env.CVN_JSESSIONID || null,
     };
   }
-  console.log("🔐 No cookies found. Use the CVN CLI Authentication extension.");
+  console.error("🔐 No cookies found. Use the CVN CLI Authentication extension.");
   try {
     const e = requireExtensionAuth({ quiet: true });
     return { cvnNode: e.cvnNode, jsessionid: e.jsessionid };
@@ -27,7 +27,7 @@ function resolveCookies() {
 
 export async function runOtrosMeritos(opts = {}) {
   const { cvnNode, jsessionid } = resolveCookies();
-  console.log("Fetching otros méritos via direct RPC...");
+  console.error("Fetching otros méritos via direct RPC...");
   const data = await getOtrosMeritosDirect({ cvnNode, jsessionid });
   if (!data) {
     console.error("Direct RPC failed.");

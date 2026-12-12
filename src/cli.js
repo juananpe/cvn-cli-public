@@ -39,7 +39,8 @@ import { runSituacion } from "./situacion-cmd.js";
 import { runFormacion } from "./formacion-cmd.js";
 import { runDocente } from "./docente-cmd.js";
 import { runExperienciaCientifica } from "./experiencia-cientifica-cmd.js";
-import { waitForExtensionAuth } from "./auth.js";
+import { deleteItemDirect } from "./rpc-client.js";
+import { loadCookieCache, waitForExtensionAuth } from "./auth.js";
 
 const pkg = { version: "0.1.0" };
 
@@ -88,6 +89,7 @@ program
     "--add-citas",
     "Add the Google Scholar citation count (Citas) to an existing publication (requires --doi)",
   )
+  .option("--citation-count <number>", "Verified Google Scholar count for --add-citas (skip scraping)")
   .option("--doi <doi>", "DOI of the publication to add (used with --add / --add-impacto)")
   .option(
     "--publication-file <path>",
@@ -150,11 +152,38 @@ program
     "--raw",
     "Output raw rich-text HTML (for --situacion / --docente / --experiencia-cientifica / --actividad-cientifica / --indicadores-generales / --texto-libre) instead of plain text",
   )
+  .option("--delete <itemId>", "Delete one publication or congreso by itemId (requires --direct)")
   .option("--direct", "Use direct GWT-RPC calls (fast, no browser)")
   .option("--headless", "Run browser in headless mode (default: true)")
   .option("--no-headless", "Run browser in visible mode for debugging")
   .action(async (options) => {
-    if (options.auth) {
+    if (options.citationCount !== undefined &&
+        (!options.publicaciones || !options.addCitas || options.addImpacto || options.add ||
+         !/^[1-9]\d*$/.test(options.citationCount) || !Number.isSafeInteger(Number(options.citationCount)))) {
+      program.error("Use --citation-count with --publicaciones --add-citas and a positive integer.");
+    }
+    if (options.delete !== undefined) {
+      const allowed = ["publicaciones", "congresos", "direct", "delete", "json", "headless"];
+      if (!options.direct || !!options.publicaciones === !!options.congresos ||
+          Object.keys(options).some((key) => !allowed.includes(key)) ||
+          !/^[1-9]\d*$/.test(options.delete)) {
+        program.error("Use --publicaciones or --congresos with --direct --delete <itemId> [--json].");
+      }
+      const collection = options.publicaciones ? "publicaciones" : "congresos";
+      try {
+        const session = loadCookieCache() || {
+          cvnNode: process.env.CVN_NODE,
+          jsessionid: process.env.CVN_JSESSIONID,
+        };
+        if (!session.cvnNode) throw new Error("Run cvn-cli --auth first.");
+        const deleted = await deleteItemDirect(session, collection, Number(options.delete));
+        console.log(options.json
+          ? JSON.stringify({ success: true, deleted })
+          : `Deleted ${deleted.itemId} — ${deleted.titulo}`);
+      } catch (error) {
+        program.error(error.message);
+      }
+    } else if (options.auth) {
       try {
         await waitForExtensionAuth();
       } catch (err) {
@@ -220,6 +249,7 @@ program
       });
     } else if (options.publicaciones && options.addCitas) {
       await runAddCitas({
+        citationCount: options.citationCount,
         doi: options.doi,
         direct: options.direct,
         headless: options.headless,

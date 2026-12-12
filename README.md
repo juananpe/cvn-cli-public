@@ -56,6 +56,27 @@ All commands accept these global flags:
 | `cvn-cli --publicaciones --add-impacto --doi <DOI>`           | Add the JCR *Índice de impacto* to an existing publication                                          |
 | `cvn-cli --publicaciones --add-citas --doi <DOI>`             | Add the Google Scholar citation count (*Citas*) to an existing publication                          |
 
+#### Direct updates and deletion
+
+With `--direct --json`, progress goes to stderr. Read `itemId` from the
+appropriate list before deleting. Deletion is immediate and checks the
+remaining IDs after the request.
+
+```bash
+node src/cli.js --publicaciones --direct --json
+node src/cli.js --congresos --direct --json
+# Replace ITEM_ID with the numeric ID of the copy to remove.
+node src/cli.js --publicaciones --direct --delete ITEM_ID
+node src/cli.js --congresos --direct --delete ITEM_ID
+```
+
+If Scholar blocks automated access, supply a positive count verified on the
+profile with `--publicaciones --add-citas --doi DOI --citation-count N --direct`.
+The direct update preserves the publication graph and checks the saved detail.
+Ambiguous citation sources or multiple matching titles stop the update.
+Automatic Scholar lookup requires Playwright. JCR updates may fall back to
+the browser when optional fields such as citations are present.
+
 #### Add a publication without a DOI
 
 Copy and edit [`examples/paper.json`](examples/paper.json), then run:

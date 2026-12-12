@@ -7,18 +7,18 @@ import { loadCookieCache, requireExtensionAuth } from "./auth.js";
 function resolveCookies() {
   const cache = loadCookieCache();
   if (cache?.cvnNode) {
-    console.log("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
+    console.error("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
     return { cvnNode: cache.cvnNode, jsessionid: cache.jsessionid };
   }
   const envCvnNode = process.env[ENV.COOKIE];
   if (envCvnNode) {
-    console.log("📁 Using cookies from environment variables");
+    console.error("📁 Using cookies from environment variables");
     return {
       cvnNode: envCvnNode,
       jsessionid: process.env[ENV.JSESSION_COOKIE] || null,
     };
   }
-  console.log("🔐 No cookies found. Use the CVN CLI Authentication extension.");
+  console.error("🔐 No cookies found. Use the CVN CLI Authentication extension.");
   try {
     const e = requireExtensionAuth({ quiet: true });
     return { cvnNode: e.cvnNode, jsessionid: e.jsessionid };
@@ -32,7 +32,7 @@ export async function runEstancias(opts = {}) {
   const { cvnNode, jsessionid } = resolveCookies();
   let data;
   if (opts.direct) {
-    console.log("Fetching estancias via direct RPC...");
+    console.error("Fetching estancias via direct RPC...");
     data = await getEstanciasDirect({ cvnNode, jsessionid });
     if (!data) {
       console.error("Direct RPC failed. Try without --direct.");

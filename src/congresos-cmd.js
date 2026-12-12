@@ -16,18 +16,18 @@ import { addCongreso } from "./congresos-add.js";
 function resolveCookies() {
   const cache = loadCookieCache();
   if (cache && cache.cvnNode) {
-    console.log("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
+    console.error("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
     return { cvnNode: cache.cvnNode, jsessionid: cache.jsessionid };
   }
 
   const envCvnNode = process.env[ENV.COOKIE];
   const envJsessionid = process.env[ENV.JSESSION_COOKIE];
   if (envCvnNode) {
-    console.log("📁 Using cookies from environment variables");
+    console.error("📁 Using cookies from environment variables");
     return { cvnNode: envCvnNode, jsessionid: envJsessionid || null };
   }
 
-  console.log("🔐 No cookies found. Use the CVN CLI Authentication extension.");
+  console.error("🔐 No cookies found. Use the CVN CLI Authentication extension.");
   try {
     const extracted = requireExtensionAuth({ quiet: true });
     return { cvnNode: extracted.cvnNode, jsessionid: extracted.jsessionid };
@@ -60,15 +60,15 @@ export async function runCongresos(opts = {}) {
       process.exit(1);
     }
 
-    console.log(`\n╔══════════════════════════════════════════════════════╗`);
-    console.log(`║   CVN - Añadir trabajo presentado en congreso        ║`);
-    console.log(`╚══════════════════════════════════════════════════════╝\n`);
-    console.log(`  ${congreso.titulo}`);
-    console.log(`  ${congreso.nombreCongreso} — ${congreso.fecha}\n`);
+    console.error(`\n╔══════════════════════════════════════════════════════╗`);
+    console.error(`║   CVN - Añadir trabajo presentado en congreso        ║`);
+    console.error(`╚══════════════════════════════════════════════════════╝\n`);
+    console.error(`  ${congreso.titulo}`);
+    console.error(`  ${congreso.nombreCongreso} — ${congreso.fecha}\n`);
 
     let ok;
     if (useDirect) {
-      console.log("  Adding congreso via direct RPC...");
+      console.error("  Adding congreso via direct RPC...");
       ok = await addCongresoDirect({ cvnNode, jsessionid }, congreso);
     } else {
       const headless = opts.headless ?? process.env[ENV.HEADLESS] !== "false";
@@ -93,7 +93,7 @@ export async function runCongresos(opts = {}) {
 
   if (useDirect) {
     // --- Direct GWT-RPC mode ---
-    console.log("Fetching congresos via direct RPC...");
+    console.error("Fetching congresos via direct RPC...");
     data = await getCongresosDirect({ cvnNode, jsessionid });
 
     if (!data) {

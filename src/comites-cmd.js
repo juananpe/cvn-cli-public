@@ -11,18 +11,18 @@ import { loadCookieCache, requireExtensionAuth } from "./auth.js";
 function resolveCookies() {
   const cache = loadCookieCache();
   if (cache && cache.cvnNode) {
-    console.log("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
+    console.error("📁 Using cached cookies from ~/.cvn-cli/cookies.json");
     return { cvnNode: cache.cvnNode, jsessionid: cache.jsessionid };
   }
 
   const envCvnNode = process.env[ENV.COOKIE];
   const envJsessionid = process.env[ENV.JSESSION_COOKIE];
   if (envCvnNode) {
-    console.log("📁 Using cookies from environment variables");
+    console.error("📁 Using cookies from environment variables");
     return { cvnNode: envCvnNode, jsessionid: envJsessionid || null };
   }
 
-  console.log("🔐 No cookies found. Use the CVN CLI Authentication extension.");
+  console.error("🔐 No cookies found. Use the CVN CLI Authentication extension.");
   try {
     const extracted = requireExtensionAuth({ quiet: true });
     return { cvnNode: extracted.cvnNode, jsessionid: extracted.jsessionid };
@@ -41,7 +41,7 @@ export async function runComites(opts = {}) {
 
   if (useDirect) {
     // --- Direct GWT-RPC mode ---
-    console.log("Fetching comités via direct RPC...");
+    console.error("Fetching comités via direct RPC...");
     data = await getComitesDirect({ cvnNode, jsessionid });
 
     if (!data) {

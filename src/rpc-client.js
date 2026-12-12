@@ -28,6 +28,7 @@ import {
 } from "./gwt-rpc.js";
 import { GWT } from "./config.js";
 import { existsSync, readFileSync } from "fs";
+import { isDeepStrictEqual } from "node:util";
 import { homedir } from "os";
 import { join } from "path";
 import { loadCookieCache } from "./auth.js";
@@ -161,6 +162,15 @@ function getPublicacionesPayload(lang = "spa", section = "060.010.010.000") {
   return `7|0|8|${GWT.MODULE_BASE}|${GWT.STRONG_NAMES.DataGridControlService}|${GWT.SERVICES.DataGridControlService}|beansPorPagina|es.fecyt.cvn.editor.presentacion.DataGridControl.shared.CVNParam/3798038080|${section}|${lang}|java.lang.Integer/3438268394|1|2|3|4|1|5|5|1|6|0|0|7|8|1|0|8|-1|`;
 }
 
+// Only accept a real empty grid, never an exception or an unrecognized row.
+function isEmptyGrid(body) {
+  if (!body.startsWith("//OK[") || body.includes("java.util.HashMap/")) return false;
+  const response = JSON.parse(body.slice(4));
+  const arrayType = response.at(-3).findIndex((s) => s.includes(".CVNRegistroGrid;/")) + 1;
+  return arrayType > 0 && response.slice(0, -3).some((v, i) =>
+    v === arrayType && response[i - 1] === 0);
+}
+
 export async function getPublicaciones({ cvnNode, jsessionid }) {
   const cookie = cookieHeader({ cvnNode, jsessionid });
 
@@ -187,6 +197,7 @@ export async function getPublicaciones({ cvnNode, jsessionid }) {
     return null;
   }
 
+  if (isEmptyGrid(body)) return [];
   const data = parsePublicacionesResponse(body);
   if (!data || data.length === 0) {
     console.error("Failed to parse publications from RPC response.");
@@ -349,6 +360,7 @@ export async function getCongresos({ cvnNode, jsessionid }) {
     return null;
   }
 
+  if (isEmptyGrid(body)) return [];
   const data = parseCongresosResponse(body);
   if (!data || data.length === 0) {
     console.error("Failed to parse congresos from RPC response.");
@@ -553,7 +565,7 @@ export async function addCongresoDirect(
     return false;
   }
   if (body.startsWith("//OK")) {
-    console.log("  ✅ persistirBeans response: OK");
+    console.error("  ✅ persistirBeans response: OK");
     return true;
   }
   if (body.startsWith("//EX")) {
@@ -924,7 +936,7 @@ export async function addPeriodosDirect({ cvnNode, jsessionid }, periodos) {
       continue;
     }
 
-    console.log(
+    console.error(
       `  Direct ${index + 1}/${periodos.length}: ${periodo.nombreActuacion} ` +
         `(${periodo.fechaObtencion}) — ${payload.split("|").length} tokens`,
     );
@@ -946,7 +958,7 @@ export async function addPeriodosDirect({ cvnNode, jsessionid }, periodos) {
     }
 
     if (body.startsWith("//OK")) {
-      console.log("  ✅ persistirBeans response: OK");
+      console.error("  ✅ persistirBeans response: OK");
       results.push({ ok: true, periodo });
     } else if (body.startsWith("//EX")) {
       const error = body.slice(0, 300);
@@ -1549,7 +1561,7 @@ export async function addIndiceHDirect({ cvnNode, jsessionid }, meta) {
   }
 
   const payload = buildPersistirIndiceHPayload(meta);
-  console.log(
+  console.error(
     `  Payload: ${payload.length} chars, ${payload.split("|").length} tokens`,
   );
 
@@ -1565,7 +1577,7 @@ export async function addIndiceHDirect({ cvnNode, jsessionid }, meta) {
   }
 
   if (body.startsWith("//OK")) {
-    console.log("  ✅ persistirBeans response: OK");
+    console.error("  ✅ persistirBeans response: OK");
     return { ok: true };
   }
   if (body.startsWith("//EX")) {
@@ -2212,7 +2224,7 @@ export async function addImpactoDirect({ cvnNode, jsessionid }, { itemId, jcr })
   }
 
   // 1. Fetch + parse the current detail (needs cvnIds for the merge).
-  console.log(`  📄 Fetching detail for itemId ${itemId}...`);
+  console.error(`  📄 Fetching detail for itemId ${itemId}...`);
   const rawBody = await getPublicacionDetailRaw({ cvnNode, jsessionid }, itemId);
   if (!rawBody || !rawBody.startsWith("//OK")) {
     console.error("  ❌ Could not fetch publication detail.");
@@ -2251,11 +2263,12 @@ export async function addImpactoDirect({ cvnNode, jsessionid }, { itemId, jcr })
   // every field the hand-built serializer does not yet understand.
   const snapshotFile = impactoSnapshotPath(itemId);
   let payload = null;
-  if (existsSync(snapshotFile)) {
+  // Older snapshots can predate the current Scholar count.
+  if (!displayDetail.citas && existsSync(snapshotFile)) {
     const snapshot = readFileSync(snapshotFile, "utf8");
     if (impactoSnapshotMatchesDetail(snapshot, detail, itemId)) {
       payload = updateImpactoSnapshotPayload(snapshot, jcr, itemId);
-      if (payload) console.log("  ♻️  Reusing validated full-record snapshot.");
+      if (payload) console.error("  ♻️  Reusing validated full-record snapshot.");
     } else {
       console.warn("  ⚠️  Ignoring stale full-record snapshot.");
     }
@@ -2297,7 +2310,7 @@ export async function addImpactoDirect({ cvnNode, jsessionid }, { itemId, jcr })
     };
   }
   if (!payload) payload = buildPersistirImpactoPayload(detail, jcr, itemId);
-  console.log(
+  console.error(
     `  Payload: ${payload.length} chars, ${payload.split("|").length} tokens ` +
       `(${detail.autores.length} authors)`,
   );
@@ -2314,7 +2327,7 @@ export async function addImpactoDirect({ cvnNode, jsessionid }, { itemId, jcr })
     return { ok: false };
   }
   if (body.startsWith("//OK")) {
-    console.log("  ✅ persistirBeans response: OK");
+    console.error("  ✅ persistirBeans response: OK");
     return { ok: true };
   }
   if (body.startsWith("//EX")) {
@@ -2341,28 +2354,6 @@ const CITAS_FUENTE_OTROS = "OTHERS";
 /** The free-text value for the Otros field. */
 const CITAS_OTROS_TEXT = "Google Scholar";
 
-/**
- * Impacto bean-type class strings, keyed by the short name used in
- * detail.impacto.beans[].type. Used by buildPersistirCitasPayload to look up
- * the full type signature when rebuilding the persisted impacto sub-block.
- */
-const IMPACTO_TYPE_CLASS = {
-  CvnStringId: "es.fecyt.cvn.codes.idBeans.beans.CvnStringId/2799280168",
-  CvnDoubleId: "es.fecyt.cvn.codes.idBeans.beans.CvnDoubleId/1593671761",
-  CvnTitleIdBean: "es.fecyt.cvn.codes.idBeans.beans.CvnTitleIdBean/1458010096",
-  CvnBooleanId: "es.fecyt.cvn.codes.idBeans.beans.CvnBooleanId/3774861023",
-};
-
-/**
- * Add a Citas row to a publication via direct GWT-RPC.
- *
- * Flow: fetch detail → parse (with cvnIds) → build merge payload with Citas
- * beans appended → persist. Replaces any existing Citas rows.
- *
- * @param {{cvnNode:string, jsessionid:string}} cookies
- * @param {{itemId:number, count:number}} opts
- * @returns {Promise<{ok:boolean}>}
- */
 export async function addCitasDirect({ cvnNode, jsessionid }, { itemId, count }) {
   const cookie = cookieHeader({ cvnNode, jsessionid });
   const { loggedIn } = await checkLogin({ cvnNode, jsessionid });
@@ -2372,24 +2363,22 @@ export async function addCitasDirect({ cvnNode, jsessionid }, { itemId, count })
   }
 
   // 1. Fetch + parse the current detail (needs cvnIds for the merge).
-  console.log(`  📄 Fetching detail for itemId ${itemId}...`);
+  console.error(`  📄 Fetching detail for itemId ${itemId}...`);
   const rawBody = await getPublicacionDetailRaw({ cvnNode, jsessionid }, itemId);
   if (!rawBody || !rawBody.startsWith("//OK")) {
     console.error("  ❌ Could not fetch publication detail.");
     return { ok: false };
   }
-  const detail = parsePublicacionDetailForMerge(rawBody);
-  if (!detail || !detail.parentCvnId) {
-    console.error("  ❌ Could not parse publication detail for merge.");
+  let payload;
+  try {
+    payload = buildPersistirCitasPayload(rawBody, count, itemId);
+  } catch (error) {
+    console.error(error.message);
     return { ok: false };
   }
-
-  // 2. Build the merge payload with Citas beans appended.
-  const payload = buildPersistirCitasPayload(detail, count, itemId);
-  console.log(
-    `  Payload: ${payload.length} chars, ${payload.split("|").length} tokens ` +
-      `(${detail.autores.length} authors)`,
-  );
+  const before = parsePublicacionDetailResponse(rawBody);
+  if (!before?.titulo) return { ok: false };
+  if (before.citas?.numero === count) return { ok: true, skipped: true };
 
   // 3. Persist.
   const { ok, status, body } = await gwtFetch(
@@ -2403,7 +2392,23 @@ export async function addCitasDirect({ cvnNode, jsessionid }, { itemId, count })
     return { ok: false };
   }
   if (body.startsWith("//OK")) {
-    console.log("  ✅ persistirBeans response: OK");
+    const saved = await getPublicacionDetailRaw({ cvnNode, jsessionid }, itemId);
+    // The display parser exposes only one count, so also check the full
+    // graph for additional citation rows before reporting success.
+    try {
+      buildPersistirCitasPayload(saved, count, itemId);
+    } catch (error) {
+      console.error("Could not verify saved citations:", error.message);
+      return { ok: false };
+    }
+    const after = parsePublicacionDetailResponse(saved);
+    const expected = { ...before, citas: {
+      numero: count, fuente: CITAS_FUENTE_OTROS, fuenteOtros: CITAS_OTROS_TEXT,
+    } };
+    if (!isDeepStrictEqual(after, expected)) {
+      console.error("Could not verify the saved publication. Review it before retrying.");
+      return { ok: false };
+    }
     return { ok: true };
   }
   if (body.startsWith("//EX")) {
@@ -2415,246 +2420,68 @@ export async function addCitasDirect({ cvnNode, jsessionid }, { itemId, count })
 }
 
 /**
- * Build the persistirBeans payload for a publication with an added Citas row.
- *
- * Reproduces the exact structure of a live capture (verified byte-exact against
- * captures/citas_persistirBeans_1.txt). Key insight (diagnosed by Claude Opus):
- * a **server-persisted** sub-bean collection (existing impacto) serializes as
- * **3 copies** (persisted `-70`+cvnIds, echo `-70`, grid-cache `-68`), whereas a
- * **freshly-added** collection (the new Citas row) serializes as **2 copies**.
- *
- * @param {object} detail - Output of parsePublicacionDetailForMerge. Must include
- *   `detail.impacto = { containerCvnId, beans: [{field, type, value, cvnId}] }`
- *   when the publication has an existing Índice de impacto.
- * @param {number} count  - Google Scholar citation count
- * @param {number} itemId - The publication's item ID
- * @returns {string} GWT-RPC payload string
+ * The edit response starts with a result wrapper around the complete
+ * CvnItemIdBean. Reuse its string indices and object graph, including all
+ * optional fields, nested groups and IDs. Only the wrapper is removed.
  */
-export function buildPersistirCitasPayload(detail, count, itemId) {
-  const N = detail.autores.length;
-
-  // --- String table builder (with dedup, matching GWT's deduplicated pool) ---
-  const st = [];
-  const pos = {};
-  const byValue = {};
-  let pi = 0;
-  const add = (name, value) => {
-    pi += 1;
-    pos[name] = pi + 4;
-    st.push(value);
-    if (!(value in byValue)) byValue[value] = pos[name];
-    return pos[name];
-  };
-  const reuse = (name, value) => {
-    if (value in byValue) {
-      pos[name] = byValue[value];
-      return pos[name];
+export function buildPersistirCitasPayload(rawBody, count, itemId) {
+  if (!Number.isSafeInteger(count) || count <= 0 || !Number.isInteger(itemId) ||
+      !rawBody?.startsWith("//OK[")) throw new Error("Invalid citation update.");
+  const response = JSON.parse(rawBody.slice(4));
+  const table = response.at(-3);
+  const tokens = response.slice(0, -3).reverse();
+  const section = table.indexOf("060.010.010.000") + 1;
+  const end = tokens.findIndex((value, i) =>
+    value === itemId && tokens[i - 3] === section && tokens[i - 2] === 0 &&
+    table[tokens[i - 1] - 1]?.startsWith("java.lang.Integer/"));
+  if (!section || end < 10 || tokens[0] !== 1 || tokens[1] !== 2 || tokens[2] !== 3 ||
+      tokens[3] !== 4 || tokens[4] !== -2 || !Number.isInteger(tokens[5]) ||
+      !table[1]?.includes(".CvnItemIdBean/") || table[2] !== "rO0ABXcEAAAAAA==" ||
+      !table[3]?.includes(".AutoPersistantHashSet/") || !(tokens[end + 1] < -1)) {
+    throw new Error("Unexpected publication graph or wrong itemId.");
+  }
+  const strings = table.slice(0, section);
+  const ref = (value) => strings.indexOf(value) + 1 || strings.push(value);
+  const bean = tokens.slice(1, end + 2).map((v) => v < 0 ? v + 1 : v);
+  const field = "060.010.010.310";
+  const doubleType = ref("java.lang.Double/858496421");
+  const numberBean = ref("es.fecyt.cvn.codes.idBeans.beans.CvnDoubleId/1593671761");
+  if (strings.includes(field)) {
+    const matches = [];
+    bean.forEach((value, i) => {
+      if (value === numberBean && bean[i + 1] === 3 && bean[i + 2] === doubleType &&
+          bean[i + 4] === 3 && bean[i + 5] === ref(field)) matches.push(i + 3);
+    });
+    const parent = bean[matches[0] + 3];
+    const hasSource = (code, text) => bean.some((value, i) =>
+      strings[value - 1] === code && bean[i + 1] === parent &&
+      bean[i - 1] === 3 && strings[bean[i - 2] - 1] === text);
+    if (matches.length !== 1 || !(parent < 0) ||
+        !hasSource("060.010.010.320", CITAS_FUENTE_OTROS) ||
+        !hasSource("060.010.010.370", CITAS_OTROS_TEXT)) {
+      throw new Error("Ambiguous citation source.");
     }
-    return add(name, value);
-  };
-
-  // ---- Base publication beans (unchanged from the working impacto builder) ----
-  add("CvnItemIdBean", "es.fecyt.cvn.codes.idBeans.beans.CvnItemIdBean/947993022");
-  add("SEP", "rO0ABXcEAAAAAA==");
-  add("HashSet", "es.fecyt.cvn.codes.idBeans.beans.AutoPersistantHashSet/194899502");
-  add("CvnStringId", "es.fecyt.cvn.codes.idBeans.beans.CvnStringId/2799280168");
-  add("gradoVal", String(detail.gradoCodigo || "070"));
-  add("f060", "060.010.010.060");
-  add("Integer", "java.lang.Integer/3438268394");
-  add("Boolean", "java.lang.Boolean/476441737");
-  add("CvnVolumeIdBean", "es.fecyt.cvn.codes.idBeans.beans.CvnVolumeIdBean/2561627846");
-  add("empty", "");
-  add("volumenVal", String(detail.volumen || ""));
-  add("f080", "060.010.010.080");
-  add("CvnPageIdBean", "es.fecyt.cvn.codes.idBeans.beans.CvnPageIdBean/3166404523");
-  add("pageStart", String(detail.pageStart || ""));
-  add("f090", "060.010.010.090");
-  add("CvnDoubleId", "es.fecyt.cvn.codes.idBeans.beans.CvnDoubleId/1593671761");
-  add("Double", "java.lang.Double/858496421");
-  add("f050", "060.010.010.050");
-  add("nombreVal", String(detail.nombrePublicacion || ""));
-  add("f210", "060.010.010.210");
-  add("soporteVal", String(detail.soporteCodigo || "057"));
-  add("f070", "060.010.010.070");
-  add("editorialVal", String(detail.editorial || ""));
-  add("f100", "060.010.010.100");
-  add("f380", "060.010.010.380");
-  add("tituloVal", String(detail.titulo || ""));
-  add("f030", "060.010.010.030");
-  add("tipoVal", String(detail.tipoCodigo || "020"));
-  add("f010", "060.010.010.010");
-  add("CvnDateMonthYearId", "es.fecyt.cvn.codes.idBeans.beans.CvnDateMonthYearId/772010615");
-  add("f140", "060.010.010.140");
-  add("CvnAuthorIdBean", "es.fecyt.cvn.codes.idBeans.beans.CvnAuthorIdBean/907127844");
-  add("CvnFamilyNameIdBean", "es.fecyt.cvn.codes.idBeans.beans.CvnFamilyNameIdBean/3486228892");
-  reuse("a1Family", String(detail.autores[0]?.firstFamilyName || ""));
-  add("f040", "060.010.010.040");
-  reuse("a1Given", String(detail.autores[0]?.givenName || ""));
-  reuse("a1Firma", String(detail.autores[0]?.firma || ""));
-  for (let i = 1; i < N; i++) {
-    reuse(`a${i + 1}Family`, String(detail.autores[i]?.firstFamilyName || ""));
-    reuse(`a${i + 1}Given`, String(detail.autores[i]?.givenName || ""));
-    reuse(`a${i + 1}Firma`, String(detail.autores[i]?.firma || ""));
+    bean[matches[0]] = count;
+  } else {
+    const group = ref("es.fecyt.cvn.codes.idBeans.beans.CvnCodeGroupId/487567415");
+    const set = ref("java.util.HashSet/3273092938");
+    const str = ref("es.fecyt.cvn.codes.idBeans.beans.CvnStringId/2799280168");
+    const bool = ref("java.lang.Boolean/476441737");
+    // Root item and its set are objects 1 and 2. Insert the group as
+    // object 3, shifting references to subsequent objects by ten slots
+    // (group, set, three fields, one Double and four boxed Booleans).
+    for (let i = 5; i < bean.length; i++) if (bean[i] <= -3) bean[i] -= 10;
+    bean[4]++;
+    bean.splice(5, 0,
+      group, 0, 0, set, 3,
+      str, 0, ref(CITAS_FUENTE_OTROS), 0, ref("060.010.010.320"), -3, 0, bool, 0,
+      str, 0, ref(CITAS_OTROS_TEXT), 0, ref("060.010.010.370"), -3, 0, bool, 0,
+      numberBean, 0, doubleType, count, 0, ref(field), -3, 0, bool, 0,
+      0, 0, ref(field), -1, 0, bool, 0);
   }
-  add("CvnExternalPKIdBean", "es.fecyt.cvn.codes.idBeans.beans.CvnExternalPKIdBean/1597791019");
-  add("doiTipo", "040");
-  add("doiVal", String(detail.doi || ""));
-  add("f400", "060.010.010.400");
-
-  // ---- Impacto string-table entries (CAPTURE ORDER) ----
-  // The persisted impacto inner-collection preamble references CvnCodeGroupId
-  // then java.util.HashSet/3273092938 (these come BEFORE the per-bean strings).
-  // Each bean then contributes, in order: [type if new], [value if new string], [field].
-  const imp = detail.impacto;
-  const impBeanPos = [];
-  if (imp) {
-    add("CvnCodeGroupId", "es.fecyt.cvn.codes.idBeans.beans.CvnCodeGroupId/487567415");
-    add("javaHashSet", "java.util.HashSet/3273092938");
-    imp.beans.forEach((b, k) => {
-      reuse(`impType${k}`, IMPACTO_TYPE_CLASS[b.type]);
-      let valuePos = null;
-      if (b.type === "CvnStringId" || b.type === "CvnTitleIdBean") {
-        valuePos = reuse(`impVal${k}`, String(b.value));
-      }
-      const fieldPos = reuse(`impField${k}`, b.field);
-      impBeanPos.push({ type: b.type, valuePos, fieldPos });
-    });
-  }
-
-  // ---- Citas string-table entries ----
-  add("fuenteCitasVal", CITAS_FUENTE_OTROS);
-  add("f320", "060.010.010.320");
-  add("otrosVal", CITAS_OTROS_TEXT);
-  add("f370", "060.010.010.370");
-  add("f310", "060.010.010.310");
-  add("section", "060.010.010.000");
-
-  const strCount = 4 + st.length;
-  const P = pos;
-  const ds = [];
-
-  // ---- Params trailer + base bean graph (unchanged & already correct) ----
-  ds.push(1, 2, 3, 4, 1, 5, 5, P.SEP);
-  // The "size" slot is the f090 string-ref, reproduced verbatim from the capture.
-  // Scalar bean cvnId tails: use scalarIdTail() so a field the publication
-  // never stored (cvnId=null, e.g. grado/posicionFirma/numTotal) is emitted as
-  // freshly-added (0|Boolean|0) instead of leaking a literal `null` (→ HTTP 500).
-  ds.push(P.HashSet, -1, P.f090, P.CvnStringId, P.SEP, P.gradoVal, P.SEP, P.f060);
-  ds.push(-1, ...scalarIdTail(P, detail.gradoCvnId));
-  ds.push(P.CvnVolumeIdBean, P.SEP, P.empty, P.volumenVal, P.SEP, P.f080, -1, ...scalarIdTail(P, detail.volumenCvnId));
-  ds.push(P.CvnPageIdBean, P.SEP, P.empty, P.pageStart, P.SEP, P.f090, -1, ...scalarIdTail(P, detail.paginasCvnId));
-  ds.push(P.CvnDoubleId, P.SEP, P.Double, Number(detail.posicionFirma) || 1, P.SEP, P.f050, -1, ...scalarIdTail(P, detail.posicionFirmaCvnId));
-  ds.push(P.CvnStringId, P.SEP, P.nombreVal, P.SEP, P.f210, -1, ...scalarIdTail(P, detail.nombreCvnId));
-  ds.push(P.CvnStringId, P.SEP, P.soporteVal, P.SEP, P.f070, -1, ...scalarIdTail(P, detail.soporteCvnId));
-  ds.push(P.CvnStringId, P.SEP, P.editorialVal, P.SEP, P.f100, -1, ...scalarIdTail(P, detail.editorialCvnId));
-  ds.push(P.CvnDoubleId, P.SEP, P.Double, Number(detail.numTotalAutores) || N, P.SEP, P.f380, -1, ...scalarIdTail(P, detail.numTotalCvnId));
-  ds.push(P.CvnStringId, P.SEP, P.tituloVal, P.SEP, P.f030, -1, ...scalarIdTail(P, detail.tituloCvnId));
-  ds.push(P.CvnStringId, P.SEP, P.tipoVal, P.SEP, P.f010, -1, ...scalarIdTail(P, detail.tipoCvnId));
-  ds.push(P.CvnDateMonthYearId, 0, P.Integer, P.SEP, 0, P.Integer, Number(detail.year) || 0, 0, P.f140, -1, 0, P.Boolean, 0);
-  for (let i = 0; i < N; i++) {
-    const a = detail.autores[i];
-    const fam = i === 0 ? P.a1Family : P[`a${i + 1}Family`];
-    const giv = i === 0 ? P.a1Given : P[`a${i + 1}Given`];
-    const fir = i === 0 ? P.a1Firma : P[`a${i + 1}Firma`];
-    ds.push(P.CvnAuthorIdBean, 0, P.CvnFamilyNameIdBean, 0, fam, P.empty, 0, P.f040, 0, 0, P.Boolean, 0, giv, fir, P.Integer, a.order, 0, P.f040, -1, 0, P.Boolean, 0);
-  }
-  ds.push(P.CvnExternalPKIdBean, 0, P.empty, P.doiTipo, P.doiVal, 0, P.f400, -1, 0, P.Boolean, 0);
-
-  // ================= EXISTING IMPACTO (PERSISTED) — 3 serialized copies ========
-  // A loaded sub-bean collection serializes 3x: persisted (-70 + cvnIds),
-  // echo (-70, nulls), grid-cache (-68, nulls). A freshly-added one serializes 2x.
-  if (imp) {
-    const f180 = findImpactoFieldPos(imp, impBeanPos, "060.010.010.180");
-
-    // Resolve the type ref per bean (CvnTitleIdBean/CvnBooleanId need their own slot).
-    imp.beans.forEach((b, k) => {
-      impBeanPos[k].typeRef =
-        b.type === "CvnTitleIdBean" || b.type === "CvnBooleanId"
-          ? P[`impType${k}`]
-          : b.type === "CvnDoubleId"
-          ? P.CvnDoubleId
-          : P.CvnStringId;
-    });
-
-    // Per-bean token emitter. `sep` = value-slot filler (SEP for copy1, 0 for 2/3).
-    // `ref` = inter-bean back-ref (-70 for copies 1&2, -68 for copy3).
-    // `tail` = tokens after the field code (cvnId-bearing for copy1, plain for 2/3).
-    const beanTokens = (b, bp, sep, ref, tail) => {
-      const out = [];
-      if (b.type === "CvnStringId") {
-        out.push(P.CvnStringId, sep, bp.valuePos, sep, bp.fieldPos);
-      } else if (b.type === "CvnTitleIdBean") {
-        out.push(bp.typeRef, sep, 0, bp.valuePos, sep, bp.fieldPos);
-      } else if (b.type === "CvnDoubleId") {
-        out.push(P.CvnDoubleId, sep, P.Double, Number(b.value) || 0, sep, bp.fieldPos);
-      } else if (b.type === "CvnBooleanId") {
-        out.push(bp.typeRef, sep, P.Boolean, Number(b.value) ? 1 : 0, sep, bp.fieldPos);
-      }
-      out.push(ref, ...tail);
-      return out;
-    };
-
-    // Preamble: CvnCodeGroupId 0 0 HashSet (x2) CvnCodeGroupId SEP SEP javaHashSet SEP
-    ds.push(P.CvnCodeGroupId, 0, 0, P.HashSet, P.CvnCodeGroupId, 0, 0, P.HashSet, P.CvnCodeGroupId, P.SEP, P.SEP, P.javaHashSet, P.SEP);
-
-    // Copy 1 — persisted: SEP fillers, -70, per-bean Integer+cvnId tail.
-    imp.beans.forEach((b, k) => {
-      ds.push(...beanTokens(b, impBeanPos[k], P.SEP, -70, [P.Integer, b.cvnId, P.Boolean, 0]));
-    });
-    ds.push(0, P.SEP, f180, -1, P.Integer, imp.containerCvnId, P.Boolean, 0);
-
-    // Copy 2 — null fillers, -70, no cvnId. (preceded by one SEP)
-    ds.push(P.SEP);
-    imp.beans.forEach((b, k) => {
-      ds.push(...beanTokens(b, impBeanPos[k], 0, -70, [0, P.Boolean, 0]));
-    });
-    ds.push(0, 0, f180, 0, 0, P.Boolean, 0);
-
-    // Copy 3 — null fillers, -68, no cvnId. (preceded by one SEP)
-    ds.push(P.SEP);
-    imp.beans.forEach((b, k) => {
-      ds.push(...beanTokens(b, impBeanPos[k], 0, -68, [0, P.Boolean, 0]));
-    });
-    ds.push(0, 0, f180, -1, 0, P.Boolean, 0);
-  }
-
-  // ===================== NEW CITAS ROW — 2 serialized copies ===================
-  // Preamble: CvnCodeGroupId 0 0 HashSet (x2) -129 <serviceRef=3>
-  // The `3` is string-table slot 3 (service interface), used as a graph back-ref.
-  const SERVICE_REF = 3;
-  const citasRow = (sep) => [
-    P.CvnStringId, 0, P.fuenteCitasVal, 0, P.f320, sep, 0, P.Boolean, 0,
-    P.CvnStringId, 0, P.otrosVal, 0, P.f370, sep, 0, P.Boolean, 0,
-    P.CvnDoubleId, 0, P.Double, Number(count) || 0, 0, P.f310, sep, 0, P.Boolean, 0,
-  ];
-
-  ds.push(P.CvnCodeGroupId, 0, 0, P.HashSet, P.CvnCodeGroupId, 0, 0, P.HashSet, -129, SERVICE_REF);
-  ds.push(...citasRow(-129));
-  ds.push(0, 0, P.f310, 0, 0, P.Boolean, 0); // copy1 trailer
-  ds.push(SERVICE_REF); // separator before copy2
-  ds.push(...citasRow(-129));
-  ds.push(0, 0, P.f310, -1, 0, P.Boolean, 0); // copy2 trailer
-
-  // ---- Section trailer (parentCvnId + itemId) ----
-  ds.push(P.Integer, detail.parentCvnId, P.SEP, P.section, 0, P.Integer, itemId, P.Boolean, 0);
-
-  // --- Assemble ---
-  const parts = [
-    "7", "0", String(strCount),
-    GWT.MODULE_BASE,
-    GWT.STRONG_NAMES.DataGridControlService,
-    GWT.SERVICES.DataGridControlService,
-    "persistirBeans",
-    ...st,
-    ...ds.map(String),
-  ];
-  return parts.join("|") + "|";
-}
-
-/** Find the string-table position of a given impacto field code. */
-function findImpactoFieldPos(imp, impBeanPos, field) {
-  const k = imp.beans.findIndex((b) => b.field === field);
-  return k >= 0 ? impBeanPos[k].fieldPos : 0;
+  const header = [ref(GWT.MODULE_BASE), ref(GWT.STRONG_NAMES.DataGridControlService),
+    ref(GWT.SERVICES.DataGridControlService), ref("persistirBeans"), 1, 2];
+  return [7, 0, strings.length, ...strings.map(escapeGwtString), ...header, ...bean, ""].join("|");
 }
 
 // --- Add publication (direct RPC) ---
@@ -3323,7 +3150,7 @@ export async function addPublicacionDirect({ cvnNode, jsessionid }, meta) {
       console.warn(`  ⚠️ APELLIDO="${userApellido}" not found in author list`);
     } else {
       userPosition += 1; // 1-based position
-      console.log(
+      console.error(
         `  👤 User position: ${userPosition} (APELLIDO=${userApellido})`,
       );
     }
@@ -3345,7 +3172,7 @@ export async function addPublicacionDirect({ cvnNode, jsessionid }, meta) {
     // Falls back to 1 if APELLIDO is unset or not found.
     meta.posicionFirma =
       userPosition > 0 ? userPosition : meta.posicionFirma || 1;
-    console.log(
+    console.error(
       `  ✍️  Posición de firma: ${meta.posicionFirma}, Nº total de autores: ${meta.autores.length}`,
     );
 
@@ -3366,7 +3193,7 @@ export async function addPublicacionDirect({ cvnNode, jsessionid }, meta) {
   const payload = hasAuthors
     ? buildPersistirBeansPayloadWithAuthors(meta, meta.autores, identificadores)
     : buildPersistirBeansPayload(meta);
-  console.log(
+  console.error(
     `  Payload: ${payload.length} chars, ${payload.split("|").length} tokens` +
       (hasAuthors ? ` (${meta.autores.length} authors)` : " (no authors)") +
       (identificadores.length
@@ -3391,7 +3218,7 @@ export async function addPublicacionDirect({ cvnNode, jsessionid }, meta) {
 
   // Check response
   if (body.startsWith("//OK")) {
-    console.log("  ✅ persistirBeans response: OK");
+    console.error("  ✅ persistirBeans response: OK");
     return true;
   } else if (body.startsWith("//EX")) {
     console.error(`  ❌ Server error: ${body.slice(0, 200)}`);
@@ -3400,4 +3227,37 @@ export async function addPublicacionDirect({ cvnNode, jsessionid }, meta) {
 
   console.error(`  ❌ Unexpected response: ${body.slice(0, 200)}`);
   return false;
+}
+
+// DataGridControlService.borrarBean(String capitulado, Integer beanId).
+export async function deleteItemDirect(session, collection, itemId) {
+  const publication = collection === "publicaciones";
+  if (!publication && collection !== "congresos") {
+    throw new Error("Unsupported collection for deletion.");
+  }
+  if (!Number.isInteger(itemId) || itemId < 1 || itemId > 2147483647) {
+    throw new Error("Expected a positive 32-bit itemId.");
+  }
+  const section = publication ? "060.010.010.000" : "060.010.020.000";
+  const list = publication ? getPublicaciones : getCongresos;
+  const before = await list(session);
+  const target = before?.find((row) => row.itemId === itemId);
+  if (!target) throw new Error("Could not verify itemId in " + collection);
+  const payload = [
+    7, 0, 7, GWT.MODULE_BASE, GWT.STRONG_NAMES.DataGridControlService,
+    GWT.SERVICES.DataGridControlService, "borrarBean",
+    "java.lang.String/2004016611", "java.lang.Integer/3438268394",
+    section, 1, 2, 3, 4, 2, 5, 6, 7, 6, itemId, "",
+  ].join("|");
+  const response = await gwtFetch("DataGridControlService.rpc", cookieHeader(session), payload);
+  if (!response.ok || !response.body.startsWith("//OK")) {
+    throw new Error("Deletion failed. Check the list before retrying.");
+  }
+  const after = await list(session);
+  const remaining = new Set(after?.map((row) => row.itemId));
+  if (!after || remaining.has(itemId) || after.length !== before.length - 1 ||
+      before.some((row) => row !== target && !remaining.has(row.itemId))) {
+    throw new Error("Could not verify deletion. Check the list before retrying.");
+  }
+  return target;
 }

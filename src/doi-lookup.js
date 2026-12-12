@@ -16,7 +16,7 @@ export async function fetchDoiMetadata(doi) {
   // Normalize DOI: strip URL prefix if present
   const cleanDoi = doi.replace(/^https?:\/\/(dx\.)?doi\.org\//, "").trim();
 
-  console.log(`  🔍 Looking up DOI: ${cleanDoi}`);
+  console.error(`  🔍 Looking up DOI: ${cleanDoi}`);
 
   const resp = await fetch(`${CROSSREF_API}${encodeURIComponent(cleanDoi)}`, {
     headers: {
@@ -41,7 +41,7 @@ export async function fetchDoiMetadata(doi) {
   }
 
   const msg = json.message;
-  console.log(`  ✅ Found: "${msg.title?.[0]?.slice(0, 80) || "unknown"}"`);
+  console.error(`  ✅ Found: "${msg.title?.[0]?.slice(0, 80) || "unknown"}"`);
 
   return mapCrossRefToCvn(msg, cleanDoi);
 }

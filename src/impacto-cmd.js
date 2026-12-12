@@ -64,14 +64,8 @@ async function findPublicationByTitle(cookies, crTitle) {
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/[^a-z0-9]+/g, " ")
       .trim();
-  const want = norm(crTitle).slice(0, 45);
-  // Exact-ish substring match first, then a leading-token fallback.
-  let best = rows.find((r) => norm(r.titulo).includes(want));
-  if (!best) {
-    const head = want.split(" ").slice(0, 4).join(" ");
-    best = rows.find((r) => norm(r.titulo).includes(head));
-  }
-  return best?.itemId ? best : null;
+  const matches = rows.filter((row) => norm(row.titulo) === norm(crTitle));
+  return matches.length === 1 && matches[0].itemId ? matches[0] : null;
 }
 
 function normText(s) {
@@ -139,14 +133,14 @@ export async function runAddImpacto(opts = {}) {
     process.exit(1);
   }
 
-  console.log(`\n╔══════════════════════════════════════════════════╗`);
-  console.log(`║   CVN - Añadir Índice de impacto (JCR) vía DOI   ║`);
-  console.log(`╚══════════════════════════════════════════════════╝\n`);
+  console.error(`\n╔══════════════════════════════════════════════════╗`);
+  console.error(`║   CVN - Añadir Índice de impacto (JCR) vía DOI   ║`);
+  console.error(`╚══════════════════════════════════════════════════╝\n`);
 
   // 1. Resolve the publication first. The CVN publication date is the
   // authoritative year for its JCR indicator; CrossRef may report the later
   // issue/volume year for an article published online the previous year.
-  console.log("🔎 Buscando la publicación en CVN...");
+  console.error("🔎 Buscando la publicación en CVN...");
   const crMeta = await fetchDoiMetadata(opts.doi);
   const crTitle = crMeta?.titulo || "";
   const found = crTitle
@@ -163,13 +157,13 @@ export async function runAddImpacto(opts = {}) {
   }
   const cvnDetail = await getPublicacionDetail(cookies, found.itemId);
   const cvnYear = Number(cvnDetail?.year) || null;
-  console.log(
+  console.error(
     `   → Encontrada (itemId ${found.itemId}, año CVN ${cvnYear || "?"}): ` +
       `"${(found.titulo || "").slice(0, 60)}"\n`,
   );
 
   // 2. Look up JCR data using the year stored in CVN.
-  console.log(`🔎 Consultando JCR para: ${opts.doi}`);
+  console.error(`🔎 Consultando JCR para: ${opts.doi}`);
   let jcr;
   try {
     jcr = await fetchJcrData(
@@ -195,7 +189,7 @@ export async function runAddImpacto(opts = {}) {
     );
     process.exit(1);
   }
-  console.log(
+  console.error(
     `   → ${jcr.journalName} (${jcr.year}): JIF=${jcr.indiceImpacto}, ` +
       `${jcr.categoria}, pos=${jcr.posicion}/${jcr.numRevistas}, ` +
       `${jcr.quartile} (dentro25=${jcr.dentro25 ? "Sí" : "No"})\n`,
@@ -203,7 +197,7 @@ export async function runAddImpacto(opts = {}) {
 
   // 3. Add the impacto row.
   if (opts.direct) {
-    console.log("  Añadiendo vía direct RPC (merge)...");
+    console.error("  Añadiendo vía direct RPC (merge)...");
     const result = await addImpactoDirect(cookies, {
       itemId: found.itemId,
       jcr,
@@ -248,7 +242,7 @@ export async function runAddImpacto(opts = {}) {
     }
   }
 
-  console.log(
+  console.error(
     `\n✅ Índice de impacto (WOS/JCR) añadido: ` +
       `IF=${jcr.indiceImpacto}, cat=${jcr.categoria}, ` +
       `pos=${jcr.posicion}/${jcr.numRevistas}, ` +
