@@ -5,17 +5,9 @@ import {
 import { loadCookieCache, requireExtensionAuth } from "./auth.js";
 import { readFileSync } from "fs";
 import { resolve } from "path";
-import { htmlToText } from "./gwt-rpc.js";
+import { htmlToText, textToHtml } from "./gwt-rpc.js";
 
-export function textToHtml(text) {
-  return String(text)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;")
-    .replace(/\r\n?|\n/g, "<br/>");
-}
+export { textToHtml };
 
 export function loadIndicadoresGeneralesFile(path) {
   if (!path) throw new Error("--indicadores-file is required with --add.");
